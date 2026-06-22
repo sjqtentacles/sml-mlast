@@ -1,5 +1,9 @@
 # sml-mlast
 
+> A pure Standard ML lexer, parser, AST and pretty-printer for Standard ML '97.
+
+[![CI](https://github.com/sjqtentacles/sml-mlast/actions/workflows/ci.yml/badge.svg)](https://github.com/sjqtentacles/sml-mlast/actions)
+
 A pure Standard ML **frontend for Standard ML itself**: a hand-written
 `Lexer`, a recursive-descent `Parser` for the SML'97 **Core + Modules** subset,
 an `Ast`, and a deterministic `PpAst` pretty-printer. No FFI, no C, no external
@@ -15,6 +19,20 @@ val ast  = Parser.parseString "fun fact 0 = 1 | fact n = n * fact (n - 1)"
 val text = PpAst.ppProgram ast
 (* or, in one step: *)
 val text = Mlast.format "val xs=[1,2,3]"     (* => "val xs = [1, 2, 3]" *)
+```
+
+## Install (smlpkg)
+
+```sh
+smlpkg add github.com/sjqtentacles/sml-mlast
+```
+
+or add it to your package's `sml.pkg`:
+
+```
+require {
+  github.com/sjqtentacles/sml-mlast
+}
 ```
 
 ## Modules
