@@ -34,6 +34,17 @@ struct
      end)
     handle e => (print ("    EXN: " ^ exnMessage e ^ "\n"); check name false)
 
+  (* golden source positions: span of a node rendered as "l0:c0-l1:c1" *)
+  fun checkSpan name (thunk, expected) =
+    (checkString name (expected, Pos.spanToString (thunk ())))
+    handle e => (print ("    EXN: " ^ exnMessage e ^ "\n"); check name false)
+
+  (* first val binding (pat, rhs) of a single-declaration program *)
+  fun valBind s =
+    case Ast.decNode (List.hd (Mlast.parse s)) of
+        Ast.DVal (_, (p, e) :: _, _) => (p, e)
+      | _ => raise Fail "expected a val binding"
+
   (* the fixture corpus: small but representative .sml snippets *)
   val corpus : (string * string) list =
     [ ("val/int", "val x = 1")
@@ -130,6 +141,42 @@ struct
                   "val z = if a then b else c")
       val () = checkGolden "golden fn body"
                  ("val f = fn x=>x+1", "val f = fn x => (x + 1)")
+
+      val () = section "source positions (golden spans)"
+      (* whole "val x = 1" declaration: 0-based, end-exclusive *)
+      val () = checkSpan "decl span (val x = 1)"
+                 (fn () => Ast.decSpan (List.hd (Mlast.parse "val x = 1")),
+                  "0:0-0:9")
+      val () = checkSpan "bound pat span (x)"
+                 (fn () => Ast.patSpan (#1 (valBind "val x = 1")), "0:4-0:5")
+      val () = checkSpan "rhs literal span (1)"
+                 (fn () => Ast.expSpan (#2 (valBind "val x = 1")), "0:8-0:9")
+      (* line tracking: second decl is on line 1 (0-based) *)
+      val () = checkSpan "decl span on second line"
+                 (fn () => Ast.decSpan (List.nth (Mlast.parse "val a = 1\nval b = 22", 1)),
+                  "1:0-1:10")
+      val () = checkSpan "bound pat span on second line"
+                 (fn () => Ast.patSpan
+                             (#1 (case Ast.decNode
+                                         (List.nth (Mlast.parse "val a = 1\nval b = 22", 1)) of
+                                      Ast.DVal (_, b :: _, _) => b
+                                    | _ => raise Fail "shape")),
+                  "1:4-1:5")
+      (* application node spans both function and argument *)
+      val () = checkSpan "application span (f x)"
+                 (fn () => Ast.expSpan (#2 (valBind "val y = f x")), "0:8-0:11")
+      (* identifier span carries across a newline in the rhs *)
+      val () = checkSpan "ident span across newline"
+                 (fn () => Ast.expSpan (#2 (valBind "val z =\n  g y")), "1:2-1:5")
+
+      val () = section "span-erased AST equality"
+      (* differently-laid-out sources differ as trees ... *)
+      val () = check "spans distinguish layout"
+                 (Mlast.parse "val x = 1" <> Mlast.parse " val x = 1")
+      (* ... but compare equal once spans are erased *)
+      val () = check "erase-spans equates layouts"
+                 (Ast.eraseProgram (Mlast.parse "val x = 1")
+                  = Ast.eraseProgram (Mlast.parse "val    x   =   1"))
 
       val () = section "structural checks"
       (* a second format pass on the big program is stable *)

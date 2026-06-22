@@ -19,7 +19,27 @@ val ast  = Parser.parseString "fun fact 0 = 1 | fact n = n * fact (n - 1)"
 val text = PpAst.ppProgram ast
 (* or, in one step: *)
 val text = Mlast.format "val xs=[1,2,3]"     (* => "val xs = [1, 2, 3]" *)
+
+(* the AST is positioned: every exp/pat/dec/spec carries a source span *)
+val d :: _ = Mlast.parse "val x = 1"
+val sp     = Ast.decSpan d                     (* {lo={line=0,col=0}, hi={line=0,col=9}} *)
 ```
+
+## Source positions (v2)
+
+The AST now carries **source spans**. A `Pos.pos` is a 0-based `{line, col}`
+coordinate (matching the LSP convention) and a `Pos.span` is a half-open
+`{lo, hi}` range (`hi` is one past the last character, also LSP-style). The
+recursive node types tooling needs — `exp`, `pat`, `dec` and the `spec` items —
+are encoded as `<node> * span` (e.g. `type exp = expnode * span`), so a consumer
+strips a span in exactly one mechanical place. Use `Ast.expNode`/`Ast.expSpan`
+(and the `pat`/`dec`/`spec` equivalents) to project, and `Ast.eraseProgram` for
+span-insensitive structural equality.
+
+This is a **breaking** change: `Lexer.tokenize` now returns
+`(Token.token * Pos.span) list` and `Parser.parse` consumes that positioned
+stream. The pretty-printer **ignores** spans, so the round-trip / idempotence
+property below is unchanged and byte-for-byte identical to v1.
 
 ## Install (smlpkg)
 
@@ -39,11 +59,12 @@ require {
 
 | structure | purpose |
 | --------- | ------- |
+| `Pos`     | `pos = {line,col}` (0-based) and `span = {lo,hi}` (end-exclusive) |
 | `Token`   | lexical token datatype + `toString` |
-| `Lexer`   | `tokenize : string -> Token.token list` (nested comments, qualified ids, string/char escapes) |
-| `Ast`     | surface abstract syntax: `ty`, `pat`, `exp`, `dec`, `strexp`, `sigexp`, `spec` |
+| `Lexer`   | `tokenize : string -> (Token.token * Pos.span) list` (nested comments, qualified ids, string/char escapes) |
+| `Ast`     | positioned surface abstract syntax: `ty`, `pat`, `exp`, `dec`, `strexp`, `sigexp`, `spec`; span accessors + `eraseProgram` |
 | `Parser`  | `parse`, `parseString`, `parseExp`; fixity-aware infix resolution |
-| `PpAst`   | `ppTy/ppPat/ppExp/ppDec/ppProgram` — canonical re-rendering |
+| `PpAst`   | `ppTy/ppPat/ppExp/ppDec/ppProgram` — canonical re-rendering (spans ignored) |
 | `Mlast`   | umbrella: `parse`, `pp`, `format`, `idempotent` |
 
 ## The round-trip property
@@ -83,7 +104,8 @@ make all-tests   # both compilers
 make example     # canonicalise a messy sample program
 ```
 
-Both compilers report `65 passed, 0 failed` with byte-identical output.
+Both compilers report `74 passed, 0 failed` with byte-identical output (the
+idempotence corpus plus golden source-position spans).
 
 ## Example
 
