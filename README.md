@@ -1,0 +1,98 @@
+# sml-mlast
+
+A pure Standard ML **frontend for Standard ML itself**: a hand-written
+`Lexer`, a recursive-descent `Parser` for the SML'97 **Core + Modules** subset,
+an `Ast`, and a deterministic `PpAst` pretty-printer. No FFI, no C, no external
+tools: it runs identically under [MLton](http://mlton.org/) and
+[Poly/ML](https://www.polyml.org/).
+
+This is the keystone of the SML self-tooling cluster — `sml-fmt` (formatter),
+`sml-doc` (doc generator) and `sml-lsp` (language server) all build on this
+tree.
+
+```sml
+val ast  = Parser.parseString "fun fact 0 = 1 | fact n = n * fact (n - 1)"
+val text = PpAst.ppProgram ast
+(* or, in one step: *)
+val text = Mlast.format "val xs=[1,2,3]"     (* => "val xs = [1, 2, 3]" *)
+```
+
+## Modules
+
+| structure | purpose |
+| --------- | ------- |
+| `Token`   | lexical token datatype + `toString` |
+| `Lexer`   | `tokenize : string -> Token.token list` (nested comments, qualified ids, string/char escapes) |
+| `Ast`     | surface abstract syntax: `ty`, `pat`, `exp`, `dec`, `strexp`, `sigexp`, `spec` |
+| `Parser`  | `parse`, `parseString`, `parseExp`; fixity-aware infix resolution |
+| `PpAst`   | `ppTy/ppPat/ppExp/ppDec/ppProgram` — canonical re-rendering |
+| `Mlast`   | umbrella: `parse`, `pp`, `format`, `idempotent` |
+
+## The round-trip property
+
+The pretty-printer is designed so that **`format` is a fixed point after one
+pass**:
+
+```
+format (format s) = format s          where format = PpAst.ppProgram o Parser.parse
+```
+
+Grouping parentheses are not stored in the AST; the printer re-inserts a
+fixed, deterministic set (infix / typed / `andalso` / `orelse` expressions are
+fully parenthesised, blocks use 2-space indentation), so re-parsing canonical
+output always reconstructs the same tree. This idempotence over a fixture
+corpus of small `.sml` files is the test-first (RED) vector set.
+
+## Coverage
+
+Core: `val`/`val rec`, `fun` (multiple clauses, mutual recursion, return-type
+annotations), `type`, `datatype` (+ `withtype`), `exception`, `open`, `local`,
+`infix`/`infixr`/`nonfix`, expressions (literals, tuples, lists, records, `#lab`
+selectors, application, fixity-resolved infix, `:` annotations, `andalso`/
+`orelse`, `handle`, `raise`, `if`, `while`, `case`, `fn`, `let`), patterns
+(wildcards, vars, constructors, infix `::`, tuples, lists, records with `...`
+flexibility and punning, `as`, `:`). Modules: `structure`, `signature`,
+`functor`, `struct`/`sig`/`end`, ascription (`:` and `:>`), functor
+application, `where type`, and `sig` specs (`val`/`type`/`eqtype`/`datatype`/
+`exception`/`structure`/`include`).
+
+## Build & test
+
+```sh
+make test        # MLton: build + run the idempotence suite
+make test-poly   # Poly/ML: run the same suite
+make all-tests   # both compilers
+make example     # canonicalise a messy sample program
+```
+
+Both compilers report `65 passed, 0 failed` with byte-identical output.
+
+## Example
+
+`make example` parses a deliberately messy program and re-emits the canonical
+form:
+
+```
+input (messy):
+datatype 'a tree=Leaf|Node of 'a tree*'a*'a tree
+fun size t=case t of Leaf=>0|Node(l,_,r)=>1+size l+size r
+val sample=Node(Node(Leaf,1,Leaf),2,Node(Leaf,3,Leaf))
+val total=size sample
+
+canonical (parse -> pretty-print):
+datatype 'a tree = Leaf | Node of 'a tree * 'a * 'a tree
+fun size t = case t of Leaf => 0 | Node (l, _, r) => ((1 + size l) + size r)
+val sample = Node (Node (Leaf, 1, Leaf), 2, Node (Leaf, 3, Leaf))
+val total = size sample
+
+idempotent (format (format x) = format x): yes
+```
+
+## Layout
+
+Layout A (dependency-free): own sources live under
+`lib/github.com/sjqtentacles/sml-mlast/` as `*.sig` / `*.sml` + `sources.mlb`.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
