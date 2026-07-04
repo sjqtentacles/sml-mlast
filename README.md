@@ -104,8 +104,15 @@ make all-tests   # both compilers
 make example     # canonicalise a messy sample program
 ```
 
-Both compilers report `74 passed, 0 failed` with byte-identical output (the
+Both compilers report `75 passed, 0 failed` with byte-identical output (the
 idempotence corpus plus golden source-position spans).
+
+Integer literals are preserved verbatim as their source spelling (`LInt of
+string`), so they never overflow. A fixity precedence in an `infix`
+declaration is parsed through `IntInf` and bounded to the portable
+signed-32-bit range (defaulting to 0 beyond it), so a malformed oversized
+precedence parses identically on MLton and Poly/ML instead of raising
+`Overflow` under MLton's fixed-width `int`.
 
 ## Example
 

@@ -185,6 +185,13 @@ struct
       (* malformed input is rejected *)
       val () = checkRaises "unbalanced paren raises" (fn () => fmt "val x = (1 + ")
       val () = checkRaises "garbage raises" (fn () => fmt "val = =")
+      (* an oversized fixity precedence must not raise: the old code did an
+         unchecked Int.fromString, raising Overflow under MLton's 32-bit int
+         (Poly/ML accepted it). The precedence is now bounded, defaulting to 0
+         beyond the portable 32-bit range, identically on both compilers. *)
+      val () = check "huge fixity precedence does not crash"
+                 ((ignore (fmt "infix 99999999999 plus\nval r = 3 plus 4"); true)
+                    handle _ => false)
     in () end
 
   fun run () = (reset (); runAll (); Harness.run ())
