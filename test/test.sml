@@ -385,6 +385,33 @@ struct
       val () = lexErr "negative word" ("val x = ~0w1", "0:8-0:12")
       val () = lexErr "illegal character" ("val x = \001", "0:8-0:9")
       val () = lexErr "lone dot" ("val x = . y", "0:8-0:9")
+
+      val () = section "messages name whole characters"
+      fun lexMsg name (src, expected) =
+        checkString name
+          (expected, case Parser.parseStringResult src of
+                         Parser.Ok _ => "accepted"
+                       | Parser.Error { message, span, ... } =>
+                           message ^ " @ " ^ Pos.spanToString span)
+      val () = lexMsg "two bytes"
+        ("val \195\169 = 1", "illegal character: \195\169 @ 0:4-0:6")
+      val () = lexMsg "three bytes"
+        ("\226\130\172", "illegal character: \226\130\172 @ 0:0-0:3")
+      val () = lexMsg "four bytes"
+        ("\240\159\152\128", "illegal character: \240\159\152\128 @ 0:0-0:4")
+      val () = lexMsg "after a backslash"
+        ("val s = \"\\\195\169\"", "bad escape: \\\195\169 @ 0:9-0:12")
+      val () = lexMsg "Latin-1 byte" ("val \233 = 1", "illegal character: \\233 @ 0:4-0:5")
+      val () = lexMsg "Latin-1 byte after a backslash"
+        ("val s = \"\\\233\"", "bad escape: \\\\233 @ 0:9-0:11")
+      val () = lexMsg "continuation byte" ("\169", "illegal character: \\169 @ 0:0-0:1")
+      val () = lexMsg "cut off at the end" ("\240\159\152", "illegal character: \\240 @ 0:0-0:1")
+      val () = lexMsg "overlong" ("\192\175", "illegal character: \\192 @ 0:0-0:1")
+      val () = lexMsg "overlong, three bytes"
+        ("\224\128\175", "illegal character: \\224 @ 0:0-0:1")
+      val () = lexMsg "surrogate" ("\237\160\128", "illegal character: \\237 @ 0:0-0:1")
+      val () = lexMsg "past U+10FFFF"
+        ("\244\144\128\128", "illegal character: \\244 @ 0:0-0:1")
     in () end
 
   fun run () = (reset (); runAll (); Harness.run ())

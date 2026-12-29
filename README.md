@@ -116,7 +116,7 @@ make all-tests   # both compilers
 make example     # canonicalise a messy sample program
 ```
 
-Both compilers report `222 passed, 0 failed` with byte-identical output (the
+Both compilers report `234 passed, 0 failed` with byte-identical output (the
 idempotence corpus plus golden renderings, source-position spans and rejected inputs).
 
 Integer literals are preserved verbatim as their source spelling (`LInt of
