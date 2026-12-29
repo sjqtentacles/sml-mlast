@@ -102,6 +102,19 @@ struct
         else if has j andalso ch j = #"\\" then j + 1
         else raise Lex "malformed string gap"
 
+      (* `k` digits at index j in the given radix -> character code. Literals
+         denote single bytes, so a code above 255 is rejected. *)
+      fun charCode (j, k, isDig, radix) =
+        let
+          val txt = if j + k <= n then String.substring (s, j, k) else ""
+          val () = if txt <> "" andalso List.all isDig (String.explode txt)
+                   then () else raise Lex "bad numeric escape"
+        in case StringCvt.scanString (Int.scan radix) txt of
+               SOME code => if code <= 255 then SOME (Char.chr code)
+                            else raise Lex "character code above 255"
+             | NONE => raise Lex "bad numeric escape"
+        end
+
       (* escape: index just past the backslash -> (char option, next index);
          NONE means an elided "\ ... \" whitespace gap. *)
       fun escape j =
@@ -117,15 +130,14 @@ struct
           | #"\\" => (SOME #"\\", j + 1)
           | #"\"" => (SOME #"\"", j + 1)
           | #"^" =>
-              if has (j + 1) then (SOME (Char.chr (Char.ord (ch (j + 1)) - 64)), j + 2)
+              (* \^@ .. \^_ : codes 64-95 only *)
+              if has (j + 1) andalso ch (j + 1) >= #"@" andalso ch (j + 1) <= #"_"
+              then (SOME (Char.chr (Char.ord (ch (j + 1)) - 64)), j + 2)
               else raise Lex "bad control escape"
+          | #"u" => (charCode (j + 1, 4, Char.isHexDigit, StringCvt.HEX), j + 5)
           | c =>
               if Char.isDigit c then
-                if has (j + 2) then
-                  case Int.fromString (String.substring (s, j, 3)) of
-                      SOME code => (SOME (Char.chr code), j + 3)
-                    | NONE => raise Lex "bad numeric escape"
-                else raise Lex "bad numeric escape"
+                (charCode (j, 3, Char.isDigit, StringCvt.DEC), j + 3)
               else if Char.isSpace c then (NONE, skipGap j)
               else raise Lex ("bad escape: \\" ^ String.str c)
 
@@ -161,7 +173,8 @@ struct
       fun lexNumber i =
         let
           val start = i
-          val i = if ch i = #"~" then i + 1 else i
+          val neg = ch i = #"~"
+          val i = if neg then i + 1 else i
         in
           if has (i + 1) andalso ch i = #"0" andalso ch (i + 1) = #"w" then
             let
@@ -170,9 +183,15 @@ struct
                               else (false, j0)
               val j = readWhile (j1, fn c => if hex then Char.isHexDigit c
                                              else Char.isDigit c)
+              val () = if neg then raise Lex "negative word literal" else ()
+              val () = if j = j1 then raise Lex "word literal without digits"
+                       else ()
             in (Token.WORD (String.substring (s, start, j - start)), j) end
           else if has (i + 1) andalso ch i = #"0" andalso ch (i + 1) = #"x" then
-            let val j = readWhile (i + 2, Char.isHexDigit)
+            let
+              val j = readWhile (i + 2, Char.isHexDigit)
+              val () = if j = i + 2 then raise Lex "hex literal without digits"
+                       else ()
             in (Token.INT (String.substring (s, start, j - start)), j) end
           else
             let
@@ -185,8 +204,7 @@ struct
                 if has j2 andalso (ch j2 = #"e" orelse ch j2 = #"E") then
                   let
                     val k0 = j2 + 1
-                    val k1 = if has k0 andalso (ch k0 = #"~" orelse ch k0 = #"-")
-                             then k0 + 1 else k0
+                    val k1 = if has k0 andalso ch k0 = #"~" then k0 + 1 else k0
                   in
                     if has k1 andalso Char.isDigit (ch k1)
                       then (true, readWhile (k1, Char.isDigit))

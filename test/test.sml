@@ -34,6 +34,21 @@ struct
      end)
     handle e => (print ("    EXN: " ^ exnMessage e ^ "\n"); check name false)
 
+  (* exact golden that must also re-parse to the same tree *)
+  fun checkStable name (s, expected) =
+    (checkGolden name (s, expected);
+     check (name ^ " (same tree)")
+       ((Ast.eraseProgram (Mlast.parse expected) = Ast.eraseProgram (Mlast.parse s))
+        handle _ => false))
+
+  (* rejected with the library's own exception, not one from the Basis *)
+  fun checkParseErr name s =
+    check name ((ignore (Mlast.parse s); false)
+                handle Parser.Parse _ => true | _ => false)
+  fun checkLexErr name s =
+    check name ((ignore (Lexer.tokenize s); false)
+                handle Lexer.Lex _ => true | _ => false)
+
   (* golden source positions: span of a node rendered as "l0:c0-l1:c1" *)
   fun checkSpan name (thunk, expected) =
     (checkString name (expected, Pos.spanToString (thunk ())))
@@ -185,13 +200,137 @@ struct
       (* malformed input is rejected *)
       val () = checkRaises "unbalanced paren raises" (fn () => fmt "val x = (1 + ")
       val () = checkRaises "garbage raises" (fn () => fmt "val = =")
-      (* an oversized fixity precedence must not raise: the old code did an
-         unchecked Int.fromString, raising Overflow under MLton's 32-bit int
-         (Poly/ML accepted it). The precedence is now bounded, defaulting to 0
-         beyond the portable 32-bit range, identically on both compilers. *)
-      val () = check "huge fixity precedence does not crash"
-                 ((ignore (fmt "infix 99999999999 plus\nval r = 3 plus 4"); true)
-                    handle _ => false)
+      (* an oversized fixity precedence must not overflow: SML'97 allows one
+         decimal digit, so it is a Parse error, identically on MLton (32-bit
+         int) and Poly/ML. *)
+      val () = checkParseErr "huge fixity precedence is a parse error, not Overflow"
+                 "infix 99999999999 plus\nval r = 3 plus 4"
+
+      val () = section "precedence of andalso / orelse / handle"
+      val () = checkGolden "andalso binds tighter than orelse"
+                 ("val r = a andalso b orelse c", "val r = ((a andalso b) orelse c)")
+      val () = checkGolden "orelse then andalso"
+                 ("val r = a orelse b andalso c", "val r = (a orelse (b andalso c))")
+      val () = checkGolden "andalso chain is left-associative"
+                 ("val r = a andalso b andalso c", "val r = ((a andalso b) andalso c)")
+      val () = checkGolden "handle covers the whole andalso"
+                 ("val r = a andalso b handle X => c", "val r = (a andalso b) handle X => c")
+      val () = checkGolden "handle covers the whole orelse"
+                 ("val r = a orelse b handle X => c", "val r = (a orelse b) handle X => c")
+      val () = checkGolden "keyword operand extends right"
+                 ("val r = a andalso if b then c else d orelse e",
+                  "val r = (a andalso (if b then c else (d orelse e)))")
+      val () = checkGolden "raise operand"
+                 ("val r = a orelse raise X", "val r = (a orelse (raise X))")
+
+      val () = section "parentheses the printer must keep"
+      val () = checkStable "fn operand"
+                 ("val h = f o (fn x => x)", "val h = (f o (fn x => x))")
+      val () = checkStable "if operand"
+                 ("val x = (if a then 1 else 2) + 3", "val x = ((if a then 1 else 2) + 3)")
+      val () = checkStable "case under a type constraint"
+                 ("val x = (case a of b => c) : int", "val x = ((case a of b => c) : int)")
+      val () = checkStable "handle and while operands"
+                 ("val x = (a handle b => c) orelse (while d do e)",
+                  "val x = ((a handle b => c) orelse (while d do e))")
+      val () = checkStable "as-pattern operand"
+                 ("val f = fn (y as z) :: w => y", "val f = fn ((y as z) :: w) => y")
+      val () = checkStable "case body of a non-final clause"
+                 ("fun f 0 = (case x of A => 1) | f n = 3",
+                  "fun f 0 = (case x of A => 1) | f n = 3")
+      val () = checkStable "fn and handle bodies of non-final clauses"
+                 ("fun f 0 = (fn x => x) | f 1 = (a handle b => c) | f n = fn y => y",
+                  "fun f 0 = (fn x => x) | f 1 = (a handle b => c) | f n = fn y => y")
+
+      val () = section "user fixity"
+      val () = checkStable "op on a user infix"
+                 ("infix 6 plus\nval r = foldl (op plus) 0 xs",
+                  "infix 6 plus\nval r = foldl op plus 0 xs")
+      val () = checkStable "op on user infix binders"
+                 ("infix 6 plus\nfun op plus (a, b) = a\nval f = fn op plus as x => x",
+                  "infix 6 plus\nfun op plus (a, b) = a\nval f = fn op plus as x => x")
+      val () = checkStable "nonfix removes op"
+                 ("nonfix o\nval r = f o g", "nonfix o\nval r = f o g")
+      val () = checkStable "specs take no op"
+                 ("infix 6 PLUS\nsignature S = sig datatype t = PLUS of int end",
+                  "infix 6 PLUS\nsignature S = sig\n  datatype t = PLUS of int\nend")
+      val () = checkStable "infix in let ends with the let"
+                 ("val a = let infix 9 f in x f y end\nval b = g f x",
+                  "val a = let\n  infix 9 f\nin\n  (x f y)\nend\nval b = g f x")
+      val () = checkStable "nonfix in let ends with the let"
+                 ("val a = let nonfix o in f o g end\nval b = f o g",
+                  "val a = let\n  nonfix o\nin\n  f o g\nend\nval b = (f o g)")
+      val () = checkStable "infix in struct ends with the struct"
+                 ("structure S = struct infix 9 f end\nval b = g f x",
+                  "structure S = struct\n  infix 9 f\nend\nval b = g f x")
+      val () = checkStable "infix in local: only the second part survives"
+                 ("local infix 9 f in infix 8 h end\nval b = g f x h y",
+                  "local\n  infix 9 f\nin\n  infix 8 h\nend\nval b = (g f x h y)")
+      val () = checkStable "op after local"
+                 ("local infix 9 f in infix 8 h end\nval b = k f (op h)",
+                  "local\n  infix 9 f\nin\n  infix 8 h\nend\nval b = k f op h")
+
+      val () = section "simultaneous module bindings"
+      val () = checkStable "structure ... and"
+                 ("structure A = X and B = A", "structure A = X\nand B = A")
+      val () = checkStable "signature ... and"
+                 ("signature A = X and B = A", "signature A = X\nand B = A")
+      val () = checkStable "functor ... and"
+                 ("functor F (X : A) = X and G (X : B) = X",
+                  "functor F (X : A) = X\nand G (X : B) = X")
+      val () = checkStable "structure spec ... and"
+                 ("signature S = sig structure A : X and B : Y end",
+                  "signature S = sig\n  structure A : X\n  and B : Y\nend")
+      val () = checkInt "one declaration" (1, List.length (Mlast.parse "structure A = X and B = A"))
+
+      val () = section "lexer: escapes and numbers"
+      fun str s = List.hd (Lexer.tokensOnly ("\"" ^ s ^ "\""))
+      val () = check "control escapes" (str "\\^@\\^A\\^_" = Token.STRING "\000\001\031")
+      val () = checkLexErr "control escape below @" "\"\\^!\""
+      val () = checkLexErr "control escape above _" "\"\\^a\""
+      val () = check "decimal escape 255" (str "\\255" = Token.STRING "\255")
+      val () = checkLexErr "decimal escape 256" "\"\\256\""
+      val () = checkLexErr "decimal escape 999" "\"\\999\""
+      val () = checkLexErr "decimal escape with letters" "\"\\1ab\""
+      val () = checkLexErr "decimal escape too short" "\"\\12"
+      val () = check "\\uxxxx escape" (str "\\u0041\\u00fF" = Token.STRING "A\255"
+                  handle Lexer.Lex _ => false)
+      val () = checkLexErr "\\uxxxx above 255" "\"\\u0100\""
+      val () = checkLexErr "\\uxxxx bad digit" "\"\\u00g1\""
+      val () = check "exponent sign is ~, not -"
+                 (Lexer.tokensOnly "1e-5"
+                  = [Token.INT "1", Token.ID "e", Token.ID "-", Token.INT "5", Token.EOF])
+      val () = check "~ exponent" (Lexer.tokensOnly "1e~5" = [Token.REAL "1e~5", Token.EOF])
+      val () = checkLexErr "0x without digits" "val x = 0x"
+      val () = checkLexErr "0w without digits" "val x = 0w"
+      val () = checkLexErr "0wx without digits" "val x = 0wx"
+      val () = checkLexErr "negative word" "val x = ~0w1"
+      val () = check "negative hex" (Lexer.tokensOnly "~0x1F" = [Token.INT "~0x1F", Token.EOF])
+
+      val () = section "spans of parenthesised phrases"
+      val () = checkSpan "application headed by parentheses"
+                 (fn () => Ast.expSpan (Parser.parseExp "(a) b"), "0:0-0:5")
+      val () = checkSpan "parenthesised expression"
+                 (fn () => Ast.expSpan (Parser.parseExp "((a))"), "0:0-0:5")
+      val () = checkSpan "parenthesised pattern"
+                 (fn () => Ast.patSpan (#1 (valBind "val (x) :: y = z")), "0:4-0:12")
+
+      val () = section "rejected: not SML'97"
+      val () = checkParseErr "clause names differ" "fun f 0 = 1 | g n = 2"
+      val () = checkParseErr "type spec mixing abstract and defined"
+                 "signature S = sig type t and u = int end"
+      val () = checkParseErr "fun without arguments" "fun f = 1"
+      val () = checkParseErr "trailing comma in record pattern" "val {a, } = r"
+      val () = checkParseErr "trailing comma in tyvar sequence" "type ('a,) t = int"
+      val () = checkParseErr "real literal in pattern" "val f = fn 1.5 => 0"
+      val () = checkParseErr "qualified fun name" "fun A.f x = 1"
+      val () = checkParseErr "qualified type name" "type A.t = int"
+      val () = checkParseErr "qualified structure name" "structure A.B = C"
+      val () = checkParseErr "qualified as-variable" "val A.x as y = 1"
+      val () = checkParseErr "fixity 10" "infix 10 f"
+      val () = checkGolden "fixity 9" ("infix 9 f", "infix 9 f")
+      val () = checkGolden "where type may be qualified"
+                 ("signature S = T where type A.t = int", "signature S = T where type A.t = int")
     in () end
 
   fun run () = (reset (); runAll (); Harness.run ())

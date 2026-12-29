@@ -3,7 +3,9 @@
    Recursive-descent parser for the SML'97 (Core + Modules) subset modelled by
    Ast. Infix expressions/patterns are resolved with a fixity environment that
    starts at the Basis defaults and is updated by infix/infixr/nonfix
-   declarations as they are encountered (so user fixity affects parsing).
+   declarations as they are encountered (so user fixity affects parsing). A
+   directive inside let, local or struct ends with that phrase, except that one
+   in the second part of a local stays in force after it.
 
    Grouping parentheses are not retained in the tree. The parser threads the
    source spans carried by the lexer's positioned tokens into the AST nodes it
