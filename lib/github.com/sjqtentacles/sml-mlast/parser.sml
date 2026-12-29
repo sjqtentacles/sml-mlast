@@ -4,6 +4,8 @@ structure Parser :> PARSER =
 struct
   open Ast
   exception Parse of string
+  type error = { message : string, span : Pos.span, lexical : bool }
+  datatype 'a result = Ok of 'a | Error of error
 
   datatype assoc = LeftA | RightA
 
@@ -22,6 +24,8 @@ struct
   val spansRef = ref (Vector.fromList ([] : Pos.span list))
   val posRef = ref 0
   val fixityRef = ref defaultFixity
+  (* where a failure is, when that is not the token at the cursor *)
+  val failSpanRef = ref (NONE : Pos.span option)
 
   fun peek () = Vector.sub (!toksRef, !posRef) handle Subscript => Token.EOF
   fun peekN k = Vector.sub (!toksRef, !posRef + k) handle Subscript => Token.EOF
@@ -47,6 +51,8 @@ struct
   (* span covering a non-empty list of wrapped sub-nodes *)
   fun spanList ws =
     { lo = loOfW (List.hd ws), hi = #hi (spanOfW (List.last ws)) } : span
+
+  fun failAt sp msg = (failSpanRef := SOME sp; raise Parse msg)
 
   fun expect t =
     if peek () = t then adv ()
@@ -356,8 +362,8 @@ struct
          | Token.AS =>
              (case patNode p of
                   PVar id =>
-                    (unqualified id; adv (); mk (loOfW p) (PAs (id, pat ())))
-                | _ => raise Parse "as requires a variable")
+                    (unqualifiedAt (spanOfW p) id; adv (); mk (loOfW p) (PAs (id, pat ())))
+                | _ => failAt (spanOfW p) "as requires a variable")
          | _ => p
     end
 
@@ -625,7 +631,9 @@ struct
        val tvs = parseTyvarSeq ()
        fun clause () =
          let
+           val nameLo = curLo ()
            val name = parseVid ()
+           val nameSpan = { lo = nameLo, hi = prevHi () } : span
            fun args acc =
              if patAtomStarts (peek ()) then args (patAtom () :: acc)
              else List.rev acc
@@ -634,23 +642,23 @@ struct
                                    | _ => NONE
            val _ = expect Token.EQUALS
            val () = if null ps
-                    then raise Parse ("fun " ^ name ^ " has no argument pattern")
+                    then failAt nameSpan ("fun " ^ name ^ " has no argument pattern")
                     else ()
            val body = exp ()
-         in (name, { pats = ps, ret = ret, body = body }) end
+         in (name, nameSpan, { pats = ps, ret = ret, body = body }) end
        fun clauses (nm, cs) =
          case peek () of
              Token.BAR =>
                (adv ();
-                let val (nm2, c) = clause ()
+                let val (nm2, sp2, c) = clause ()
                 in if nm2 = nm then clauses (nm, c :: cs)
-                   else raise Parse ("clauses of fun " ^ nm
+                   else failAt sp2 ("clauses of fun " ^ nm
                                      ^ " have a different name: " ^ nm2)
                 end)
            | _ => (nm, List.rev cs)
        fun functions acc =
          let
-           val (nm, c) = clause ()
+           val (nm, _, c) = clause ()
            val fdef = clauses (nm, [c])
          in case peek () of
                 Token.AND => (adv (); functions (fdef :: acc))
@@ -660,9 +668,11 @@ struct
     end
 
   (* a name being bound must not be qualified (no "A.x") *)
-  and unqualified s =
+  and unqualified s = unqualifiedAt (curSpan ()) s
+
+  and unqualifiedAt sp s =
     if Char.contains s #"." then
-      raise Parse ("qualified name in binding position: " ^ s)
+      failAt sp ("qualified name in binding position: " ^ s)
     else ()
 
   and parseVid () =
@@ -988,7 +998,8 @@ struct
              if allDef then
                mk lo (SpecTypeDef (List.map (fn (tv, n, x) => (tv, n, valOf x)) bs))
              else if List.exists (fn (_, _, x) => Option.isSome x) bs then
-               raise Parse "type specification mixes abstract and defined types"
+               failAt { lo = lo, hi = prevHi () }
+                 "type specification mixes abstract and defined types"
              else mk lo (SpecType (List.map (fn (tv, n, _) => (tv, n)) bs))
            end)
       | Token.EQTYPE =>
@@ -1067,6 +1078,7 @@ struct
     (toksRef := Vector.fromList (List.map (fn (t, _) => t) ptokens);
      spansRef := Vector.fromList (List.map (fn (_, sp) => sp) ptokens);
      posRef := 0;
+     failSpanRef := NONE;
      fixityRef := defaultFixity)
 
   fun parse ptokens =
@@ -1079,6 +1091,17 @@ struct
     end
 
   fun parseString s = parse (Lexer.tokenize s)
+
+  fun parseStringResult s =
+    case Lexer.tokenizeResult s of
+        Lexer.Error { message, span } =>
+          Error { message = message, span = span, lexical = true }
+      | Lexer.Tokens toks =>
+          Ok (parse toks)
+          handle Parse msg =>
+            Error { message = msg, lexical = false,
+                    span = case !failSpanRef of SOME sp => sp
+                                              | NONE => curSpan () }
 
   fun parseExp s =
     let

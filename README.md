@@ -41,6 +41,16 @@ This is a **breaking** change: `Lexer.tokenize` now returns
 stream. The pretty-printer **ignores** spans, so the round-trip / idempotence
 property below does not depend on layout.
 
+A syntax or lexical error has a position too: `Parser.parseStringResult`
+returns `Ok program` or `Error {message, span, lexical}` where `parseString`
+raises `Parser.Parse message` or `Lexer.Lex message`
+(`Lexer.tokenizeResult` is the lexer's counterpart).
+
+```sml
+val Parser.Error {span, ...} = Parser.parseStringResult "val x = )"
+(* span = {lo={line=0,col=8}, hi={line=0,col=9}} *)
+```
+
 ## Install (smlpkg)
 
 ```sh
@@ -63,7 +73,7 @@ require {
 | `Token`   | lexical token datatype + `toString` |
 | `Lexer`   | `tokenize : string -> (Token.token * Pos.span) list` (nested comments, qualified ids, string/char escapes) |
 | `Ast`     | positioned surface abstract syntax: `ty`, `pat`, `exp`, `dec`, `strexp`, `sigexp`, `spec`; span accessors + `eraseProgram` |
-| `Parser`  | `parse`, `parseString`, `parseExp`; fixity-aware infix resolution |
+| `Parser`  | `parse`, `parseString`, `parseExp`; fixity-aware infix resolution; `parseStringResult` returns a failure with its span |
 | `PpAst`   | `ppTy/ppPat/ppExp/ppDec/ppProgram` — canonical re-rendering (spans ignored) |
 | `Mlast`   | umbrella: `parse`, `pp`, `format`, `idempotent` |
 
@@ -106,7 +116,7 @@ make all-tests   # both compilers
 make example     # canonicalise a messy sample program
 ```
 
-Both compilers report `157 passed, 0 failed` with byte-identical output (the
+Both compilers report `222 passed, 0 failed` with byte-identical output (the
 idempotence corpus plus golden renderings, source-position spans and rejected inputs).
 
 Integer literals are preserved verbatim as their source spelling (`LInt of

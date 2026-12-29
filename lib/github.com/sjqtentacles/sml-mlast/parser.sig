@@ -19,4 +19,12 @@ sig
   val parse       : Lexer.ptoken list -> Ast.program
   val parseString : string -> Ast.program
   val parseExp    : string -> Ast.exp
+
+  (* `parseString` with the failure as a value: the message Parse (or, when
+     `lexical`, Lexer.Lex) would carry and the source span at fault. For a
+     syntax error that is normally the token that could not be accepted, an
+     empty span at the end of the source when the input stops too early. *)
+  type error = { message : string, span : Pos.span, lexical : bool }
+  datatype 'a result = Ok of 'a | Error of error
+  val parseStringResult : string -> Ast.program result
 end

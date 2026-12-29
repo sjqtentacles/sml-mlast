@@ -331,6 +331,60 @@ struct
       val () = checkGolden "fixity 9" ("infix 9 f", "infix 9 f")
       val () = checkGolden "where type may be qualified"
                  ("signature S = T where type A.t = int", "signature S = T where type A.t = int")
+
+      val () = section "positions of errors"
+      (* message and place agree with what the raising entry point says *)
+      fun checkErr name (src, lexical, expected) =
+        case Parser.parseStringResult src of
+            Parser.Ok _ => check name false
+          | Parser.Error e =>
+              (checkString name (expected, Pos.spanToString (#span e));
+               check (name ^ " (same failure as parseString)")
+                 (#lexical e = lexical
+                  andalso ((ignore (Parser.parseString src); false)
+                           handle Parser.Parse m => not lexical andalso m = #message e
+                                | Lexer.Lex m => lexical andalso m = #message e)))
+      fun syntaxErr name (src, expected) = checkErr name (src, false, expected)
+      fun lexErr name (src, expected) = checkErr name (src, true, expected)
+      val () = check "parseStringResult of a valid program"
+                 (case Parser.parseStringResult "val x = 1" of
+                      Parser.Ok p => p = Mlast.parse "val x = 1"
+                    | Parser.Error _ => false)
+      val () = syntaxErr "end of input" ("val x = 1\nval y = (", "1:9-1:9")
+      val () = syntaxErr "end of input after a newline" ("val y = (\n", "1:0-1:0")
+      val () = syntaxErr "empty let body" ("val y =\n  let in end", "1:9-1:12")
+      val () = syntaxErr "unexpected token" ("val = 1", "0:4-0:5")
+      val () = syntaxErr "trailing input" ("val x = 1 )", "0:10-0:11")
+      val () = syntaxErr "after a comment" ("(* a\n b *) val x )", "1:12-1:13")
+      val () = syntaxErr "op without a name" ("val x = op 1", "0:11-0:12")
+      val () = syntaxErr "fixity" ("infix 10 f", "0:6-0:8")
+      val () = syntaxErr "real in pattern" ("val f = fn 1.5 => 0", "0:11-0:14")
+      (* found only after the parser has read past them *)
+      val () = syntaxErr "clause name" ("fun f 0 = 1\n  | g n = 2", "1:4-1:5")
+      val () = syntaxErr "fun without arguments" ("fun f = 1", "0:4-0:5")
+      val () = syntaxErr "as needs a variable" ("val (a, b) as y = 1", "0:4-0:10")
+      val () = syntaxErr "qualified as-variable" ("val A.x as y = 1", "0:4-0:7")
+      val () = syntaxErr "qualified fun name" ("fun A.f x = 1", "0:4-0:7")
+      val () = syntaxErr "mixed type spec"
+                 ("signature S = sig\n  type t and u = int\nend", "1:2-1:20")
+      (* the span of one failure must not leak into the next *)
+      val () = syntaxErr "after another failure" ("val x = )", "0:8-0:9")
+      val () = lexErr "unterminated comment" ("val x = 1\n (* a (* b *)", "1:1-1:3")
+      val () = lexErr "unterminated string" ("val s = \"abc\nval y = 1", "0:8-0:9")
+      val () = lexErr "bad escape" ("val s = \"a\\qb\"", "0:10-0:12")
+      val () = lexErr "escape above 255" ("val s = \"\\999\"", "0:9-0:13")
+      val () = lexErr "short numeric escape" ("val s = \"\\12\"", "0:9-0:12")
+      val () = lexErr "bad unicode escape" ("val s = \"\\u00g1\"", "0:9-0:13")
+      val () = lexErr "bad control escape" ("val s = \"\\^a\"", "0:9-0:12")
+      val () = lexErr "bad gap" ("val s = \"a\\ b\"", "0:10-0:11")
+      val () = lexErr "backslash at the end" ("val s = \"\\", "0:9-0:10")
+      val () = lexErr "bad char" ("val c = #\"ab\"", "0:8-0:11")
+      val () = lexErr "empty char" ("val c = #\"\"", "0:8-0:11")
+      val () = lexErr "hex without digits" ("val x = 0x", "0:8-0:10")
+      val () = lexErr "word without digits" ("val x = 0wx;", "0:8-0:11")
+      val () = lexErr "negative word" ("val x = ~0w1", "0:8-0:12")
+      val () = lexErr "illegal character" ("val x = \001", "0:8-0:9")
+      val () = lexErr "lone dot" ("val x = . y", "0:8-0:9")
     in () end
 
   fun run () = (reset (); runAll (); Harness.run ())
