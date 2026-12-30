@@ -39,7 +39,17 @@ span-insensitive structural equality.
 This is a **breaking** change: `Lexer.tokenize` now returns
 `(Token.token * Pos.span) list` and `Parser.parse` consumes that positioned
 stream. The pretty-printer **ignores** spans, so the round-trip / idempotence
-property below is unchanged and byte-for-byte identical to v1.
+property below does not depend on layout.
+
+A syntax or lexical error has a position too: `Parser.parseStringResult`
+returns `Ok program` or `Error {message, span, lexical}` where `parseString`
+raises `Parser.Parse message` or `Lexer.Lex message`
+(`Lexer.tokenizeResult` is the lexer's counterpart).
+
+```sml
+val Parser.Error {span, ...} = Parser.parseStringResult "val x = )"
+(* span = {lo={line=0,col=8}, hi={line=0,col=9}} *)
+```
 
 ## Install (smlpkg)
 
@@ -63,7 +73,7 @@ require {
 | `Token`   | lexical token datatype + `toString` |
 | `Lexer`   | `tokenize : string -> (Token.token * Pos.span) list` (nested comments, qualified ids, string/char escapes) |
 | `Ast`     | positioned surface abstract syntax: `ty`, `pat`, `exp`, `dec`, `strexp`, `sigexp`, `spec`; span accessors + `eraseProgram` |
-| `Parser`  | `parse`, `parseString`, `parseExp`; fixity-aware infix resolution |
+| `Parser`  | `parse`, `parseString`, `parseExp`; fixity-aware infix resolution; `parseStringResult` returns a failure with its span |
 | `PpAst`   | `ppTy/ppPat/ppExp/ppDec/ppProgram` — canonical re-rendering (spans ignored) |
 | `Mlast`   | umbrella: `parse`, `pp`, `format`, `idempotent` |
 
@@ -78,7 +88,9 @@ format (format s) = format s          where format = PpAst.ppProgram o Parser.pa
 
 Grouping parentheses are not stored in the AST; the printer re-inserts a
 fixed, deterministic set (infix / typed / `andalso` / `orelse` expressions are
-fully parenthesised, blocks use 2-space indentation), so re-parsing canonical
+fully parenthesised, as are `if`/`case`/`fn`/`raise`/`while`/`handle` operands;
+blocks use 2-space indentation) and writes `op` before a name that is infix at
+that point, so re-parsing canonical
 output always reconstructs the same tree. This idempotence over a fixture
 corpus of small `.sml` files is the test-first (RED) vector set.
 
@@ -104,15 +116,14 @@ make all-tests   # both compilers
 make example     # canonicalise a messy sample program
 ```
 
-Both compilers report `75 passed, 0 failed` with byte-identical output (the
-idempotence corpus plus golden source-position spans).
+Both compilers report `234 passed, 0 failed` with byte-identical output (the
+idempotence corpus plus golden renderings, source-position spans and rejected inputs).
 
 Integer literals are preserved verbatim as their source spelling (`LInt of
 string`), so they never overflow. A fixity precedence in an `infix`
-declaration is parsed through `IntInf` and bounded to the portable
-signed-32-bit range (defaulting to 0 beyond it), so a malformed oversized
-precedence parses identically on MLton and Poly/ML instead of raising
-`Overflow` under MLton's fixed-width `int`.
+declaration must be a single digit, as in SML'97; anything else is a `Parse`
+error, identically on MLton and Poly/ML. String and character literals denote
+single bytes: an escape for a code above 255 is a `Lex` error.
 
 ## Example
 
