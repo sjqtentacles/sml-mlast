@@ -74,7 +74,7 @@ require {
 | `Lexer`   | `tokenize : string -> (Token.token * Pos.span) list` (nested comments, qualified ids, string/char escapes) |
 | `Ast`     | positioned surface abstract syntax: `ty`, `pat`, `exp`, `dec`, `strexp`, `sigexp`, `spec`; span accessors + `eraseProgram` |
 | `Parser`  | `parse`, `parseString`, `parseExp`; fixity-aware infix resolution; `parseStringResult` returns a failure with its span |
-| `PpAst`   | `ppTy/ppPat/ppExp/ppDec/ppProgram` — canonical re-rendering (spans ignored) |
+| `PpAst`   | `ppTy/ppPat/ppExp/ppDec/ppProgram` — canonical re-rendering (spans ignored); `hints`, `mark`, `ppMarked` — re-rendering that keeps what the source text had |
 | `Mlast`   | umbrella: `parse`, `pp`, `format`, `idempotent` |
 
 ## The round-trip property
@@ -83,16 +83,48 @@ The pretty-printer is designed so that **`format` is a fixed point after one
 pass**:
 
 ```
-format (format s) = format s          where format = PpAst.ppProgram o Parser.parse
+format (format s) = format s
 ```
 
-Grouping parentheses are not stored in the AST; the printer re-inserts a
-fixed, deterministic set (infix / typed / `andalso` / `orelse` expressions are
-fully parenthesised, as are `if`/`case`/`fn`/`raise`/`while`/`handle` operands;
-blocks use 2-space indentation) and writes `op` before a name that is infix at
-that point, so re-parsing canonical
-output always reconstructs the same tree. This idempotence over a fixture
-corpus of small `.sml` files is the test-first (RED) vector set.
+It holds for `Mlast.format` and for `PpAst.ppProgram o Parser.parse`.
+
+Grouping parentheses and `op` are not stored in the AST. The printer writes the
+parentheses that the tree needs and no others: `1 + 2 * 3`, `(1 + 2) * 3`,
+`f (g x)`. The only ones beyond that are around an `if`, `case`, `fn`, `raise`,
+`while` or `handle` that stands inside another expression. It writes `op`
+before a name that is infix at that point. Re-parsing the output always gives
+the same tree. This idempotence over a fixture corpus of small `.sml` files is
+the test-first (RED) vector set.
+
+### What the source text adds
+
+A tree does not say everything about the text it came from. `PpAst.hints`
+reads the rest from that text, and `Mlast.format` uses it:
+
+```sml
+val src   = "val x = (a * b) + foldl (op ++) z xs"
+val text  = PpAst.ppMarked (PpAst.mark (PpAst.hints src) (Parser.parseString src))
+(* => "val x = (a * b) + foldl op ++ z xs", which is also Mlast.format src *)
+val plain = PpAst.ppProgram (Parser.parseString src)
+(* => "val x = a * b + foldl op ++ z xs" *)
+```
+
+With hints, parentheses of the source stay around an operand of an infix
+operator, `andalso` or `orelse` (if it is such an expression itself, or a call
+with two or more arguments), around such an expression before `handle` or
+`: ty`, around `e : ty` and `p : ty`, around a `case`, `fn` or `handle` that
+ends a match or a `fun`, and around a pattern after `as`.
+A name keeps its `op`, and `{a, b}` is not written as `{a = a, b = b}`.
+
+This is more than style. A file is parsed on its own, so an infix operator that
+another file declares looks like an ordinary name: `(a ++ b) + c` is read as a
+call of `a`, and without its parentheses it would mean `a ++ (b + c)` to the
+compiler. Use `Mlast.format`, or `mark` with `hints`, for text that goes back
+into a program. Without hints, `op` goes before every symbolic name (`op ! x`).
+
+`mark` returns the tree with these decisions written into it (`ESeq [e]` for
+`(e)`, `PTuple [p]` for `(p)`, `"op "` at the start of a name), for a tool such
+as `sml-fmt` that lays the tokens out itself.
 
 ## Coverage
 
@@ -116,7 +148,7 @@ make all-tests   # both compilers
 make example     # canonicalise a messy sample program
 ```
 
-Both compilers report `234 passed, 0 failed` with byte-identical output (the
+Both compilers report `327 passed, 0 failed` with byte-identical output (the
 idempotence corpus plus golden renderings, source-position spans and rejected inputs).
 
 Integer literals are preserved verbatim as their source spelling (`LInt of
@@ -139,7 +171,7 @@ val total=size sample
 
 canonical (parse -> pretty-print):
 datatype 'a tree = Leaf | Node of 'a tree * 'a * 'a tree
-fun size t = case t of Leaf => 0 | Node (l, _, r) => ((1 + size l) + size r)
+fun size t = case t of Leaf => 0 | Node (l, _, r) => 1 + size l + size r
 val sample = Node (Node (Leaf, 1, Leaf), 2, Node (Leaf, 3, Leaf))
 val total = size sample
 

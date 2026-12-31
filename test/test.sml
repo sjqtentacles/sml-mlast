@@ -148,14 +148,14 @@ struct
 
       val () = section "golden renderings (layout lock)"
       val () = checkGolden "golden val" ("val   x=1", "val x = 1")
-      val () = checkGolden "golden arith fully parenthesised"
-                 ("val y = 1+2*3", "val y = (1 + (2 * 3))")
+      val () = checkGolden "golden arith without parentheses"
+                 ("val y = 1+2*3", "val y = 1 + 2 * 3")
       val () = checkGolden "golden tuple" ("val t=(1,2)", "val t = (1, 2)")
       val () = checkGolden "golden if"
                  ("val z = if a then b else c",
                   "val z = if a then b else c")
       val () = checkGolden "golden fn body"
-                 ("val f = fn x=>x+1", "val f = fn x => (x + 1)")
+                 ("val f = fn x=>x+1", "val f = fn x => x + 1")
 
       val () = section "source positions (golden spans)"
       (* whole "val x = 1" declaration: 0-based, end-exclusive *)
@@ -208,39 +208,198 @@ struct
 
       val () = section "precedence of andalso / orelse / handle"
       val () = checkGolden "andalso binds tighter than orelse"
-                 ("val r = a andalso b orelse c", "val r = ((a andalso b) orelse c)")
+                 ("val r = a andalso b orelse c", "val r = a andalso b orelse c")
       val () = checkGolden "orelse then andalso"
-                 ("val r = a orelse b andalso c", "val r = (a orelse (b andalso c))")
+                 ("val r = a orelse b andalso c", "val r = a orelse b andalso c")
       val () = checkGolden "andalso chain is left-associative"
-                 ("val r = a andalso b andalso c", "val r = ((a andalso b) andalso c)")
+                 ("val r = a andalso b andalso c", "val r = a andalso b andalso c")
       val () = checkGolden "handle covers the whole andalso"
-                 ("val r = a andalso b handle X => c", "val r = (a andalso b) handle X => c")
+                 ("val r = a andalso b handle X => c", "val r = a andalso b handle X => c")
       val () = checkGolden "handle covers the whole orelse"
-                 ("val r = a orelse b handle X => c", "val r = (a orelse b) handle X => c")
+                 ("val r = a orelse b handle X => c", "val r = a orelse b handle X => c")
       val () = checkGolden "keyword operand extends right"
                  ("val r = a andalso if b then c else d orelse e",
-                  "val r = (a andalso (if b then c else (d orelse e)))")
+                  "val r = a andalso (if b then c else d orelse e)")
       val () = checkGolden "raise operand"
-                 ("val r = a orelse raise X", "val r = (a orelse (raise X))")
+                 ("val r = a orelse raise X", "val r = a orelse (raise X)")
 
       val () = section "parentheses the printer must keep"
       val () = checkStable "fn operand"
-                 ("val h = f o (fn x => x)", "val h = (f o (fn x => x))")
+                 ("val h = f o (fn x => x)", "val h = f o (fn x => x)")
       val () = checkStable "if operand"
-                 ("val x = (if a then 1 else 2) + 3", "val x = ((if a then 1 else 2) + 3)")
+                 ("val x = (if a then 1 else 2) + 3", "val x = (if a then 1 else 2) + 3")
       val () = checkStable "case under a type constraint"
-                 ("val x = (case a of b => c) : int", "val x = ((case a of b => c) : int)")
+                 ("val x = (case a of b => c) : int", "val x = (case a of b => c) : int")
       val () = checkStable "handle and while operands"
                  ("val x = (a handle b => c) orelse (while d do e)",
-                  "val x = ((a handle b => c) orelse (while d do e))")
+                  "val x = (a handle b => c) orelse (while d do e)")
       val () = checkStable "as-pattern operand"
-                 ("val f = fn (y as z) :: w => y", "val f = fn ((y as z) :: w) => y")
+                 ("val f = fn (y as z) :: w => y", "val f = fn (y as z) :: w => y")
       val () = checkStable "case body of a non-final clause"
                  ("fun f 0 = (case x of A => 1) | f n = 3",
                   "fun f 0 = (case x of A => 1) | f n = 3")
       val () = checkStable "fn and handle bodies of non-final clauses"
                  ("fun f 0 = (fn x => x) | f 1 = (a handle b => c) | f n = fn y => y",
                   "fun f 0 = (fn x => x) | f 1 = (a handle b => c) | f n = fn y => y")
+
+      val () = section "parentheses that are needed"
+      val () = checkStable "precedence"
+                 ("val a = (a + b) * c - (d - e) - f",
+                  "val a = (a + b) * c - (d - e) - f")
+      val () = checkStable "arguments"
+                 ("val b = f (g x) (h y) (fn z => z)",
+                  "val b = f (g x) (h y) (fn z => z)")
+      val () = checkStable "right-associative"
+                 ("val c = (a :: b) :: c :: d",
+                  "val c = (a :: b) :: c :: d")
+      val () = checkStable "same precedence on the right"
+                 ("val x = \"a\" ^ (\"b\" ^ \"c\")",
+                  "val x = \"a\" ^ (\"b\" ^ \"c\")")
+      val () = checkStable "andalso on the right of andalso"
+                 ("val w = a andalso (b andalso c)",
+                  "val w = a andalso (b andalso c)")
+      val () = checkStable "orelse under andalso"
+                 ("val x = (a orelse b) andalso c",
+                  "val x = (a orelse b) andalso c")
+      val () = checkStable "a function that is applied"
+                 ("val v = (fn x => x) 1",
+                  "val v = (fn x => x) 1")
+      val () = checkStable "declared infix"
+                 ("infixr 5 +++\ninfix 7 **\nval l = a +++ b +++ c\nval m = (a +++ b) +++ c\nval n = a + b ** c + (a + b) ** c",
+                  "infixr 5 +++\ninfix 7 **\nval l = a +++ b +++ c\nval m = (a +++ b) +++ c\nval n = a + b ** c + (a + b) ** c")
+      val () = checkStable "a case before the next arm"
+                 ("val u = fn 1 => (case y of 2 => 3 | _ => 4) | _ => 5",
+                  "val u = fn 1 => (case y of 2 => 3 | _ => 4) | _ => 5")
+      val () = checkStable "patterns"
+                 ("fun f (x :: xs) (SOME y) (l as z :: _) (n : int) = x",
+                  "fun f (x :: xs) (SOME y) (l as z :: _) (n : int) = x")
+      val () = checkStable "handle on the left of handle"
+                 ("val x = (a handle B => c) handle D => e",
+                  "val x = (a handle B => c) handle D => e")
+      val () = checkStable "typed under an operator"
+                 ("val x = (a : int) + (b : int)",
+                  "val x = (a : int) + (b : int)")
+
+      val () = section "parentheses of the source that stay"
+      val () = checkStable "an operand that is an operator expression"
+                 ("val j = (a * b) + c - (d div e)",
+                  "val j = (a * b) + c - (d div e)")
+      val () = checkStable "andalso under orelse"
+                 ("val k = (a andalso b) orelse (c andalso d) orelse e",
+                  "val k = (a andalso b) orelse (c andalso d) orelse e")
+      val () = checkStable "a type"
+                 ("val m = (x : int)\nval h = fn (x : int) => x\nval i : int = 1",
+                  "val m = (x : int)\nval h = fn (x : int) => x\nval i : int = 1")
+      val () = checkStable "a case in the last arm"
+                 ("val u = fn 1 => (case y of 2 => 3 | _ => 4) | _ => (case z of _ => 5)",
+                  "val u = fn 1 => (case y of 2 => 3 | _ => 4) | _ => (case z of _ => 5)")
+      val () = checkStable "after as"
+                 ("fun j (l as (x :: _)) = x",
+                  "fun j (l as (x :: _)) = x")
+      val () = checkStable "an operand that may use an infix of another file"
+                 ("val p = (a ++ b) + c - (d ++ e)",
+                  "val p = (a ++ b) + c - (d ++ e)")
+      val () = checkStable "a function that may"
+                 ("val n = (f ++ g) x",
+                  "val n = (f ++ g) x")
+      val () = checkStable "short record fields"
+                 ("fun k {a, b = c, d = d, ...} = a",
+                  "fun k {a, b = c, d = d, ...} = a")
+      val () = checkStable "op on a name that is not infix here"
+                 ("val q = foldl op ++ z xs\nval r = foldl op plus z xs",
+                  "val q = foldl op ++ z xs\nval r = foldl op plus z xs")
+
+      val () = section "found in review"
+      val () = checkStable "equal precedence, mixed associativity: none added"
+                 ("infixr 6 ^^\nval s = a ^ b $$ c ^^ d\nval t = (a ^^ b) ^ c ^^ (d ^ e)",
+                  "infixr 6 ^^\nval s = a ^ b $$ c ^^ d\nval t = (a ^^ b) ^ c ^^ (d ^ e)")
+      val () = checkStable "op on names that a declaration binds"
+                 ("fun op dv (a, b) = a\nexception op dv\ndatatype t = op dv of int | Other\nval op dv as y = 1",
+                  "fun op dv (a, b) = a\nexception op dv\ndatatype t = op dv of int | Other\nval op dv as y = 1")
+      val () = checkStable "a star beside a parenthesis"
+                 ("nonfix *\nval x = f ( * (1, 2)) (h, op * )",
+                  "nonfix *\nval x = f ( * (1, 2)) (h, op * )")
+      val () = checkStable "before handle and before a type"
+                 ("val z = (a + b) handle E => 0\nval w = (a andalso b) : bool",
+                  "val z = (a + b) handle E => 0\nval w = (a andalso b) : bool")
+      val () = checkStable "a case that ends a fun"
+                 ("fun f 0 = (case x of 1 => 2) | f n = (case n of _ => 4)",
+                  "fun f 0 = (case x of 1 => 2) | f n = (case n of _ => 4)")
+
+      val () = section "parentheses that are not needed"
+      val () = checkStable "around a condition"
+                 ("val e = if (a) then (b) else (c)",
+                  "val e = if a then b else c")
+      val () = checkStable "around a whole expression"
+                 ("val f = (a + b)",
+                  "val f = a + b")
+      val () = checkStable "around an argument"
+                 ("val b = f (x) ((y)) (g z)",
+                  "val b = f x y (g z)")
+      val () = checkStable "after raise"
+                 ("val g = raise (Fail \"x\")",
+                  "val g = raise Fail \"x\"")
+      val () = checkStable "around a call that is an operand"
+                 ("val h = (f x) + (#1 p)",
+                  "val h = f x + #1 p")
+      val () = checkStable "before handle"
+                 ("val p = (f x) handle E => (0)",
+                  "val p = f x handle E => 0")
+      val () = checkStable "around a case"
+                 ("val t = (case x of 1 => 2 | _ => 3)",
+                  "val t = case x of 1 => 2 | _ => 3")
+      val () = checkStable "in patterns"
+                 ("fun f ([]) = (0) | f ((x) :: _) = x",
+                  "fun f [] = 0 | f (x :: _) = x")
+      val () = checkStable "op on a name that is not infix"
+                 ("val d = (op f) x + (op !) y",
+                  "val d = op f x + op ! y")
+      val () = checkStable "!x and ~x"
+                 ("val d = ! y + ~ x + ! (! z) + ~ 1 + ! #1 q",
+                  "val d = !y + ~x + !(!z) + ~ 1 + ! #1 q")
+      val () = checkStable "several expressions in a let"
+                 ("val x = let val a = 1 in (b; (c); a) end",
+                  "val x = let\n  val a = 1\nin\n  b; c; a\nend")
+
+      val () = section "printing a tree without its source"
+      fun pp s = PpAst.ppProgram (Mlast.parse s)
+      fun checkPp name (s, expected) =
+        (checkString name (expected, pp s);
+         check (name ^ " (same tree)")
+           ((Ast.eraseProgram (Mlast.parse expected) = Ast.eraseProgram (Mlast.parse s))
+            handle _ => false))
+      val () = checkPp "only the needed parentheses"
+                 ("val j = (a * b) + (c - d) * e", "val j = a * b + (c - d) * e")
+      val () = checkPp "a type has none either"
+                 ("val m = (x : int)", "val m = x : int")
+      val () = checkPp "op before every symbolic name"
+                 ("val d = !y + foldl op + 0 xs", "val d = op ! y + foldl op + 0 xs")
+      val () = checkPp "record fields in full"
+                 ("fun k {a, b} = a", "fun k {a = a, b = b} = a")
+      val () = checkPp "an application as an operand"
+                 ("val p = (f a b) + c", "val p = f a b + c")
+
+      val () = section "marked trees"
+      val src = "infix 6 ++\nfun f {a, b} = (a ++ b) * !c + (op ++) (a, (b : int))"
+      val tree = Mlast.parse src
+      val marked = PpAst.mark (PpAst.hints src) tree
+      val () = checkString "ppMarked writes the marks"
+                 ("infix 6 ++\nfun f {a, b} = (a ++ b) * !c + op ++ (a, (b : int))",
+                  PpAst.ppMarked marked)
+      val () = check "its text is the same code"
+                 (Ast.eraseProgram (Mlast.parse (PpAst.ppMarked marked))
+                  = Ast.eraseProgram tree)
+      val () = checkString "ppProgram marks without hints"
+                 (PpAst.ppProgram tree, PpAst.ppMarked (PpAst.mark PpAst.noHints tree))
+      val h = PpAst.hints "val x = (a + b) * (op +) {c, d = d}"
+      fun at (c0, c1) = Pos.mkSpan (Pos.mkPos (0, c0), Pos.mkPos (0, c1))
+      val () = check "hints: parentheses" (#parens h (at (8, 15)))
+      val () = check "hints: none" (not (#parens h (at (9, 14))))
+      val () = check "hints: op, also inside parentheses"
+                 (#hasOp h ("+", at (18, 24)) andalso #hasOp h ("+", at (19, 23)))
+      val () = check "hints: no op" (not (#hasOp h ("a", at (9, 10))))
+      val () = check "hints: a short field" (#pun h (at (26, 27)))
+      val () = check "hints: a field in full" (not (#pun h (at (33, 34))))
 
       val () = section "user fixity"
       val () = checkStable "op on a user infix"
@@ -256,16 +415,16 @@ struct
                   "infix 6 PLUS\nsignature S = sig\n  datatype t = PLUS of int\nend")
       val () = checkStable "infix in let ends with the let"
                  ("val a = let infix 9 f in x f y end\nval b = g f x",
-                  "val a = let\n  infix 9 f\nin\n  (x f y)\nend\nval b = g f x")
+                  "val a = let\n  infix 9 f\nin\n  x f y\nend\nval b = g f x")
       val () = checkStable "nonfix in let ends with the let"
                  ("val a = let nonfix o in f o g end\nval b = f o g",
-                  "val a = let\n  nonfix o\nin\n  f o g\nend\nval b = (f o g)")
+                  "val a = let\n  nonfix o\nin\n  f o g\nend\nval b = f o g")
       val () = checkStable "infix in struct ends with the struct"
                  ("structure S = struct infix 9 f end\nval b = g f x",
                   "structure S = struct\n  infix 9 f\nend\nval b = g f x")
       val () = checkStable "infix in local: only the second part survives"
                  ("local infix 9 f in infix 8 h end\nval b = g f x h y",
-                  "local\n  infix 9 f\nin\n  infix 8 h\nend\nval b = (g f x h y)")
+                  "local\n  infix 9 f\nin\n  infix 8 h\nend\nval b = g f x h y")
       val () = checkStable "op after local"
                  ("local infix 9 f in infix 8 h end\nval b = k f (op h)",
                   "local\n  infix 9 f\nin\n  infix 8 h\nend\nval b = k f op h")
